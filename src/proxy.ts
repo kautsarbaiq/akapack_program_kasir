@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 import { SUPABASE_URL, SUPABASE_ANON_KEY, isSupabaseConfigured } from '@/lib/supabase/config'
+import { routeRedirectFor } from '@/lib/route-access'
 
 // KUNCI KERAS khusus developer: set env MAINTENANCE_MODE=1 di hosting (Vercel) → kunci TOTAL, owner pun
 // tak bisa masuk & tak ada tombol in-app yang bisa mematikannya. Hanya developer (pemegang akses hosting)
@@ -100,57 +101,16 @@ export async function proxy(request: NextRequest) {
   // promosi, pelanggan) hanya untuk owner. Cegah kasir/manager membukanya via URL langsung — jangan
   // hanya andalkan guard di klien. Cookie peran ditulis saat login/fetch (fail-open bila belum ada,
   // klien tetap menjaga). Absensi tetap boleh untuk semua role.
-  const role = (request.cookies.get('akapack-role')?.value || '').toLowerCase()
-  if ((user || hasStaff) && role && role !== 'owner') {
-    // Tujuan redirect sesuai peran (hindari bounce ke halaman yang role itu tak boleh).
-    const landing = role === 'sales' ? '/dashboard/surat-pesanan'
-      : role === 'cashier' ? '/dashboard/karyawan/absensi'
-      : '/dashboard'
-    const redirectTo = (p: string) => { const url = request.nextUrl.clone(); url.pathname = p; return NextResponse.redirect(url) }
-
-    const ownerOnly =
-      path.startsWith('/dashboard/akuntansi') ||
-      path.startsWith('/dashboard/pengaturan') ||
-      path.startsWith('/dashboard/outlet') ||
-      path.startsWith('/dashboard/promosi') ||
-      path.startsWith('/dashboard/pelanggan') ||
-      // Kelola karyawan: owner + MANAGER. Role lain hanya boleh halaman absensi.
-      (path.startsWith('/dashboard/karyawan') && !path.startsWith('/dashboard/karyawan/absensi') && role !== 'manager')
-    if (ownerOnly) return redirectTo(landing)
-
-    // MANAGER: dilarang lihat omzet/laba/per-kasir → tutup Laporan Penjualan & Riwayat Transaksi
-    // di server (kasir tetap boleh Riwayat, makanya blok ini khusus manager). Laporan hub juga.
-    if (role === 'manager' && (path.startsWith('/dashboard/penjualan') || path.startsWith('/dashboard/laporan'))) {
-      return redirectTo('/dashboard')
-    }
-
-    // CASHIER (karyawan): whitelist server-side — TIDAK boleh edit stok (pembelian/stok-keluar/opname/
-    // transfer/produk) walau via URL langsung. Boleh: absensi, lihat stok, riwayat/laporan penjualan,
-    // surat pesanan, penawaran. Stok = lihat-saja (halaman inventori sendiri read-only untuk kasir).
-    if (role === 'cashier') {
-      const cashierOk =
-        path.startsWith('/dashboard/karyawan/absensi') ||
-        path === '/dashboard/inventori' ||
-        path.startsWith('/dashboard/penjualan') ||
-        path.startsWith('/dashboard/surat-pesanan') ||
-        path.startsWith('/dashboard/penawaran')
-      if (path.startsWith('/dashboard') && !cashierOk) return redirectTo('/dashboard/karyawan/absensi')
-    }
-
-    // SALES: dikunci ke Surat Pesanan + Absensi. Dilarang POS & halaman dashboard lain (server-side).
-    if (role === 'sales') {
-      const salesOk = path === '/dashboard'
-        || path.startsWith('/dashboard/surat-pesanan')
-        || path.startsWith('/dashboard/penawaran')
-        || path.startsWith('/dashboard/karyawan/absensi')
-      if (path.startsWith('/pos') || (path.startsWith('/dashboard') && !salesOk)) return redirectTo('/dashboard/surat-pesanan')
-    }
-  }
+  // Aturannya di src/lib/route-access.ts — dipakai juga AuthGuard di hosting statis tanpa proxy.
+  const role = request.cookies.get('akapack-role')?.value
+  const deny = (user || hasStaff) ? routeRedirectFor(path, role) : null
+  if (deny) { const url = request.nextUrl.clone(); url.pathname = deny; return NextResponse.redirect(url) }
 
   return response
 }
 
 export const config = {
   // Jalan di semua rute (agar maintenance bisa menutup seluruh domain), kecuali aset internal Next.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  // api/version: dicek berkala oleh tiap tab (spanduk versi baru) — tak perlu lewat proxy (hemat kuota).
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|api/version).*)'],
 }

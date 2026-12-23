@@ -1,10 +1,16 @@
 'use client'
 
 import { useEffect } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { isSupabaseConfigured } from '@/lib/supabase/config'
-import { hasStaffSession } from '@/stores/use-current-user-store'
+import { hasStaffSession, useCurrentUserStore } from '@/stores/use-current-user-store'
+import { routeRedirectFor } from '@/lib/route-access'
+
+function roleFromCookie(): string | null {
+  if (typeof document === 'undefined') return null
+  return document.cookie.match(/(?:^|;\s*)akapack-role=([^;]*)/)?.[1] || null
+}
 
 /**
  * Proteksi route sisi-klien. Diperlukan di build Tauri / static export yang TIDAK
@@ -28,6 +34,16 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     void check()
     return () => { active = false }
   }, [router])
+
+  // Batas akses per peran (kasir/manager/sales). Di Vercel proxy.ts sudah menjaganya di server; di
+  // hosting statis (Cloudflare Pages, Tauri) hanya penjaga ini yang ada — aturannya sama persis.
+  const pathname = usePathname()
+  const role = useCurrentUserStore((s) => s.user?.role)
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return
+    const to = routeRedirectFor(pathname.replace(/\/$/, '') || '/', role ?? roleFromCookie())
+    if (to) router.replace(to)
+  }, [pathname, role, router])
 
   return <>{children}</>
 }
