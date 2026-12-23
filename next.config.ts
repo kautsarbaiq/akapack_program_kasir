@@ -10,7 +10,7 @@ const isTauri = process.env.TAURI_BUILD === "1";
 
 // Id build (commit di Vercel) — ditanam ke klien & disajikan /api/version, supaya tab yang lama terbuka
 // tahu ada versi baru (perbaikan stok/riwayat hanya berlaku setelah halaman dimuat ulang).
-const buildId = process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || `local-${Date.now()}`
+const buildId = process.env.VERCEL_GIT_COMMIT_SHA || process.env.CF_PAGES_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || `local-${Date.now()}`
 
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_BUILD_ID: buildId },
