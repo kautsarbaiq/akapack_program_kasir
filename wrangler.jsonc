@@ -1,0 +1,13 @@
+// Cloudflare (Workers Static Assets): web kasir disajikan sebagai situs STATIS dari out/
+// (hasil `node scripts/tauri-export.mjs`). Tanpa file ini `wrangler deploy` mencoba
+// mengubah proyek jadi aplikasi server (OpenNext) dan gagal.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "akapack-program-kasir",
+  "compatibility_date": "2026-12-17",
+  "assets": {
+    "directory": "./out",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}
