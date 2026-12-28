@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, BarChart3, CalendarCheck, Clock, AlertTriangle, Timer } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
@@ -39,6 +39,8 @@ export default function AnalisisAbsensiPage() {
 
   const [from, setFrom] = useState(firstOfMonth())
   const [to, setTo] = useState(localDay(new Date()))
+  // Kasir hanya memuat absensi ±40 hari; rentang yang lebih mundur dimuat saat dipilih.
+  useEffect(() => { if (from) useAttendanceStore.getState().ensureSince(from) }, [from])
   const [stdIn, setStdIn] = useState('08:00') // jam masuk standar → hitung telat
   const [view, setView] = useState<'ringkasan' | 'harian'>('ringkasan') // ringkasan (rekap) / harian (per tanggal gaya Olsera)
 

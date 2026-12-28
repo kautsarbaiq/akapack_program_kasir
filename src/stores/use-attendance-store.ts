@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { Attendance, Employee } from '@/types'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { isSupabaseConfigured, DEFAULT_TENANT_ID } from '@/lib/supabase/config'
+import { fetchPages } from '@/lib/supabase/repo'
 import { generateId, localDay } from '@/lib/utils'
 import { useEmployeeStore } from './use-employee-store'
 
@@ -22,7 +23,12 @@ const sameDay = (a: string, b: string) => localDay(a) === localDay(b)
 interface AttendanceStore {
   records: Attendance[]
   loaded: boolean
-  fetch: () => Promise<void>
+  /** Tanggal lokal (YYYY-MM-DD) paling awal yang sudah termuat; '' = semua riwayat. */
+  loadedSince: string | null
+  /** Muat absensi sejak `sinceDay` (default: 40 hari terakhir — cukup untuk rekap bulan berjalan). */
+  fetch: (sinceDay?: string) => Promise<void>
+  /** Pastikan absensi sejak `sinceDay` termuat (halaman analisis dengan rentang mundur). */
+  ensureSince: (sinceDay: string) => void
   /** Catat clock-in/out; tipe ditentukan otomatis (toggle dari status hari ini). */
   clock: (employee: Employee, outletId: string) => { type: 'in' | 'out'; time: string }
   /** Record terakhir karyawan hari ini (untuk status hadir). */
@@ -32,26 +38,37 @@ interface AttendanceStore {
 export const useAttendanceStore = create<AttendanceStore>()((set, get) => ({
   records: [],
   loaded: false,
+  loadedSince: null,
 
-  fetch: async () => {
+  ensureSince: (sinceDay) => {
+    const have = get().loadedSince
+    if (have !== null && (have === '' || have <= sinceDay)) return
+    void get().fetch(sinceDay)
+  },
+
+  fetch: async (sinceDay) => {
     if (!isSupabaseConfigured()) {
-      set({ loaded: true })
+      set({ loaded: true, loadedSince: '' })
       return
     }
+    // Dulu SEMUA absensi sejak awal (±2,3 MB) dimuat tiap kasir dibuka. Muat ulang tak menyempitkan
+    // cakupan yang sudah ada (mis. analisis sudah minta 3 bulan).
+    const def = localDay(new Date(Date.now() - 40 * 86400000))
+    const have = get().loadedSince
+    const since = [sinceDay ?? def, ...(have !== null ? [have] : [])].reduce((a, b) => (a < b ? a : b))
     try {
-      // Paginasi: hindari batas 1000 baris PostgREST — absensi lama tidak boleh hilang.
-      const data: AttendanceRow[] = []
-      for (let from = 0; ; from += 1000) {
-        const { data: page, error } = await getSupabaseBrowser()
+      // Batas jendela dihitung dari tengah malam LOKAL tanggal `since`, halaman diambil bersamaan.
+      const sinceIso = since ? new Date(`${since}T00:00:00`).toISOString() : null
+      const data = await fetchPages<AttendanceRow>('attendance', (from, to, withCount) => {
+        let q = getSupabaseBrowser()
           .from('attendance')
-          .select('*')
+          .select('*', withCount ? { count: 'exact' } : undefined)
           .order('timestamp', { ascending: false }).order('id', { ascending: true })
-          .range(from, from + 999)
-        if (error) { if (from === 0) { set({ loaded: true }); return } break }
-        const rows = (page ?? []) as AttendanceRow[]
-        data.push(...rows)
-        if (rows.length < 1000) break
-      }
+          .range(from, to)
+        if (sinceIso) q = q.gte('timestamp', sinceIso)
+        return q
+      })
+      if (!data) { set({ loaded: true }); return }
       const employees = useEmployeeStore.getState().employees
       const mapped: Attendance[] = (data as AttendanceRow[]).map((r) => ({
         id: r.id,
@@ -62,7 +79,7 @@ export const useAttendanceStore = create<AttendanceStore>()((set, get) => ({
         timestamp: r.timestamp,
         created_at: r.created_at,
       }))
-      set({ records: mapped, loaded: true })
+      set({ records: mapped, loaded: true, loadedSince: since })
     } catch {
       set({ loaded: true })
     }

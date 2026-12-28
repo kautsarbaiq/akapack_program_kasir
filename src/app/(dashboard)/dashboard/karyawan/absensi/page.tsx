@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import Link from 'next/link'
 import { Fingerprint, ArrowLeft, LogIn, LogOut, Delete, CheckCircle2, Clock } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -32,6 +32,7 @@ export default function AbsensiPage() {
   const [code, setCode] = useState('')
   const [result, setResult] = useState<{ name: string; type: 'in' | 'out'; time: string } | null>(null)
   const [histDate, setHistDate] = useState(localDay(new Date()))
+  useEffect(() => { if (histDate) useAttendanceStore.getState().ensureSince(histDate) }, [histDate]) // tanggal lama dimuat saat dipilih
 
   const doClock = (emp: { id: string; name: string }) => {
     const r = clock(emp as never, activeOutletId)
