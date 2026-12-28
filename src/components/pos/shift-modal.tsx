@@ -120,6 +120,11 @@ function CloseShiftForm({ onDone }: { onDone: () => void }) {
   const closingCash = watch('closing_cash')
 
   useEffect(() => { reset({ closing_cash: 0 }) }, [reset])
+  // Shift yang dibuka lebih lama dari jendela kasir (7 hari) → muat sejak shift dibuka.
+  const openedAt = currentShift?.opened_at
+  useEffect(() => {
+    if (openedAt) useTransactionStore.getState().ensureDays(Math.ceil((Date.now() - new Date(openedAt).getTime()) / 86400000) + 1)
+  }, [openedAt])
 
   if (!currentShift) {
     return (

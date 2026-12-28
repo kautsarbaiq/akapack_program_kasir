@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -13,6 +13,8 @@ import Link from 'next/link'
 export default function LaporanPage() {
   const transactions = useTransactionStore((s) => s.transactions)
   const customers = useCustomerStore((s) => s.customers)
+  // Laporan bulan berjalan → pastikan transaksi sejak tanggal 1 termuat (kasir cuma memuat 7 hari).
+  useEffect(() => { useTransactionStore.getState().ensureDays(new Date().getDate() + 1) }, [])
 
   // Semua statistik dihitung dari transaksi NYATA bulan berjalan (bukan mock)
   const r = useMemo(() => {

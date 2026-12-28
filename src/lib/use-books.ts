@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useAccountStore } from '@/stores/use-account-store'
 import { useTransactionStore } from '@/stores/use-transaction-store'
 import { useJournalStore } from '@/stores/use-journal-store'
@@ -18,6 +18,8 @@ export function useBooks() {
   const manualEntries = useJournalStore((s) => s.manualEntries)
   const products = useProductStore((s) => s.products)
   const purchases = usePurchaseStore((s) => s.purchases)
+  // Akuntansi memakai jendela 92 hari seperti sebelumnya (kasir sendiri hanya memuat 7 hari).
+  useEffect(() => { useTransactionStore.getState().ensureDays(92) }, [])
 
   return useMemo(() => {
     const completed = transactions.filter((t) => t.status === 'completed')

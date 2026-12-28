@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import Link from 'next/link'
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar,
@@ -31,6 +31,8 @@ export default function DashboardPage() {
   const { canSeeRevenue } = useRole() // manager TIDAK lihat omzet/rincian penjualan
   const [period, setPeriod] = useState('30')
   const [outletFilter, setOutletFilter] = useState('all')
+  // Kasir hanya memuat 7 hari; dashboard minta jendela sesuai periode grafik.
+  useEffect(() => { useTransactionStore.getState().ensureDays(Number(period) + 1) }, [period])
 
   const now = new Date()
   const greeting = now.getHours() < 12 ? 'Selamat Pagi' : now.getHours() < 17 ? 'Selamat Siang' : 'Selamat Sore'

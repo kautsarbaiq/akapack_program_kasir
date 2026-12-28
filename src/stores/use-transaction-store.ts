@@ -3,7 +3,7 @@ import type { Transaction, TransactionItem, PaymentMethod, TransactionStatus, Us
 import { mockTransactions } from '@/lib/mock-data'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { isSupabaseConfigured, DEFAULT_TENANT_ID } from '@/lib/supabase/config'
-import { updateRow } from '@/lib/supabase/repo'
+import { updateRow, fetchPages } from '@/lib/supabase/repo'
 import { toPayload } from '@/lib/stock/stock-sync'
 import { useCustomerStore } from './use-customer-store'
 import { useEmployeeStore } from './use-employee-store'
@@ -162,9 +162,10 @@ async function persistTransaction(txn: Transaction): Promise<string | null> {
   }
 }
 
-/** Jendela default riwayat transaksi saat app dibuka — hemat bandwidth (egress).
- *  POS/dashboard cuma butuh data baru; halaman laporan memanggil ensureAll() untuk riwayat penuh. */
-const BOOTSTRAP_DAYS = 92
+/** Jendela riwayat transaksi saat app dibuka. Kasir cuma butuh nota terbaru (nomor nota harian,
+ *  laporan shift), jadi 7 hari cukup — dulu 92 hari = ±16 MB tiap kasir dibuka/di-refresh.
+ *  Halaman yang butuh lebih lama memanggil ensureDays(n) / ensureAll() saat dibuka. */
+const BOOTSTRAP_DAYS = 7
 
 // ── OUTBOX: transaksi yang GAGAL tersimpan (sinyal putus) disimpan di localStorage & dicoba ulang.
 // Cegah "penjualan hilang" di POS HP dengan koneksi jelek. Idempoten via id (lihat persistTransaction).
@@ -217,7 +218,11 @@ interface TransactionStore {
   loading: boolean
   /** Jumlah transaksi yang BELUM tersimpan ke server (menunggu koneksi). */
   pendingCount: number
+  /** Jumlah hari ke belakang yang sudah termuat (Infinity = semua riwayat). */
+  loadedDays: number
   fetch: (full?: boolean) => Promise<void>
+  /** Pastikan minimal `days` hari terakhir termuat (dashboard 30/90 hari, laporan bulanan). */
+  ensureDays: (days: number) => void
   /** Muat SEMUA riwayat sekali (dipanggil halaman riwayat/laporan yang butuh data lama). */
   ensureAll: () => void
   addTransaction: (txn: Transaction) => void
@@ -228,48 +233,36 @@ interface TransactionStore {
 }
 
 let _txnLoad: Promise<void> | null = null // pemuatan yang sedang berjalan (dedup + anti-race window↔full)
-export const useTransactionStore = create<TransactionStore>()((set, get) => ({
-  transactions: isSupabaseConfigured() ? [] : mockTransactions,
-  lastTransaction: null,
-  loaded: false,
-  allLoaded: false,
-  loading: false,
-  pendingCount: typeof window !== 'undefined' ? readOutbox().length : 0,
-
-  ensureAll: () => { void get().fetch(true) },
-
-  fetch: async (full = false) => {
+export const useTransactionStore = create<TransactionStore>()((set, get) => {
+  /** Muat transaksi `days` hari terakhir (Infinity = semua). Tak mengulang bila cakupan sudah ada. */
+  const loadWindow = async (days: number, force = false): Promise<void> => {
+    if (!force && get().loadedDays >= days && !_txnLoad) return
     if (!isSupabaseConfigured()) {
-      set({ loaded: true, allLoaded: true })
+      set({ loaded: true, allLoaded: true, loadedDays: Infinity })
       return
     }
-    // Sudah punya SEMUA data → jendela (full=false) tak perlu memuat ulang / menurunkan cakupan.
-    if (get().allLoaded && !full) return
     // Ada pemuatan berjalan → tunggu; kalau setelahnya cakupan sudah cukup, berhenti.
-    // Ini mencegah RACE: ensureAll (full) yang datang saat jendela (bootstrap) sedang jalan
-    // tak lagi di-skip diam-diam → riwayat penuh SELALU jadi dimuat.
-    const inflight = _txnLoad
-    if (inflight) { await inflight.catch(() => {}); if (!full || get().allLoaded) return }
+    // Ini mencegah RACE: ensureAll/ensureDays yang datang saat jendela bootstrap sedang jalan
+    // tak di-skip diam-diam → cakupan yang diminta SELALU jadi dimuat.
+    while (_txnLoad) await _txnLoad.catch(() => {})
+    if (!force && get().loadedDays >= days) return
+    const full = !Number.isFinite(days)
     const p = (async () => {
     set({ loading: true })
     try {
       const sb = getSupabaseBrowser()
-      const since = new Date(Date.now() - BOOTSTRAP_DAYS * 86400000).toISOString()
-      // Paginasi: PostgREST membatasi 1000 baris/permintaan — tanpa ini transaksi lama (>1000) hilang.
-      const rows: TxnRow[] = []
-      for (let from = 0; ; from += 1000) {
+      const since = new Date(Date.now() - days * 86400000).toISOString()
+      // Halaman diambil bersamaan (fetchPages) — dulu satu per satu, kasir menunggu tiap bolak-balik.
+      const rows = await fetchPages<TxnRow>('transactions', (from, to, withCount) => {
         let q = sb
           .from('transactions')
-          .select('*, transaction_items(*)')
+          .select('*, transaction_items(*)', withCount ? { count: 'exact' } : undefined)
           .order('created_at', { ascending: false }).order('id', { ascending: true }) // tie-break unik: created_at bisa kembar (batch insert)
-          .range(from, from + 999)
-        if (!full) q = q.gte('created_at', since) // jendela hemat-data; laporan pakai ensureAll()
-        const { data, error } = await q
-        if (error) { if (from === 0) { set({ loaded: true, loading: false }); return } break }
-        const page = (data ?? []) as unknown as TxnRow[]
-        rows.push(...page)
-        if (page.length < 1000) break
-      }
+          .range(from, to)
+        if (!full) q = q.gte('created_at', since) // jendela hemat-data; halaman lain pakai ensureDays()/ensureAll()
+        return q
+      })
+      if (!rows) { set({ loaded: true, loading: false }); return }
       const customers = useCustomerStore.getState().customers
       const employees = useEmployeeStore.getState().employees
       const mapped: Transaction[] = rows.map((r) => {
@@ -309,13 +302,30 @@ export const useTransactionStore = create<TransactionStore>()((set, get) => ({
           created_at: r.created_at,
         }
       })
-      set({ transactions: mapped, loaded: true, allLoaded: full, loading: false })
+      set({ transactions: mapped, loaded: true, allLoaded: full, loadedDays: days, loading: false })
     } catch {
       set({ loaded: true, loading: false })
     }
     })()
     _txnLoad = p
     try { await p } finally { if (_txnLoad === p) _txnLoad = null }
+  }
+
+  return {
+  transactions: isSupabaseConfigured() ? [] : mockTransactions,
+  lastTransaction: null,
+  loaded: false,
+  allLoaded: false,
+  loadedDays: 0,
+  loading: false,
+  pendingCount: typeof window !== 'undefined' ? readOutbox().length : 0,
+
+  ensureAll: () => { void get().fetch(true) },
+  ensureDays: (days) => { void loadWindow(days) },
+
+  fetch: async (full = false) => {
+    // Muat ulang tak pernah MENYEMPITKAN cakupan yang sudah ada (mis. dashboard sudah minta 90 hari).
+    await loadWindow(full ? Infinity : Math.max(BOOTSTRAP_DAYS, get().loadedDays), !full)
   },
 
   addTransaction: (txn) => {
@@ -373,4 +383,4 @@ export const useTransactionStore = create<TransactionStore>()((set, get) => ({
     }))
     if (isUuid(id)) void updateRow('transactions', id, { status })
   },
-}))
+}})

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ShoppingBag, Eye, Phone, MapPin, CheckCircle2, MessageCircle } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -39,6 +39,7 @@ export default function PesananOnlinePage() {
   const storeName = useSettingsStore((s) => s.storeName)
   const [filter, setFilter] = useState<'all' | TransactionStatus>('all')
   const [detail, setDetail] = useState<Transaction | null>(null)
+  useEffect(() => { useTransactionStore.getState().ensureDays(92) }, []) // pesanan online 3 bulan terakhir
 
   const orders = transactions.filter((t) => t.source === 'online')
   const filtered = orders.filter((t) => filter === 'all' || t.status === filter)
